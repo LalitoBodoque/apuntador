@@ -179,6 +179,11 @@
   .w.link { text-decoration: underline; text-underline-offset: .15em; color: #5aa9ff; }
   /* Reconexión programada: la app se reconecta sola al llegar aquí */
   .w.rc::before { content: '\21BB'; font-size: .55em; color: #7cc8ff; margin-right: .15em; vertical-align: super; }
+  #sheetBar { position: fixed; left: 12px; right: 12px; bottom: calc(90px + env(safe-area-inset-bottom)); z-index: 5;
+    background: var(--panel); border: 1px solid var(--ok); border-radius: 14px; padding: 10px 12px;
+    display: flex; gap: 10px; align-items: center; }
+  #sheetBar span { flex: 1; font-size: 15px; color: var(--muted); }
+  #sheetBar #sheetOpen { background: var(--ok); border-color: var(--ok); color: #0b1a12; font-weight: 700; }
   #ask { position: fixed; inset: 0; z-index: 7; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 20px; }
   #askBox { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px; max-width: 420px; width: 100%; display: flex; flex-direction: column; gap: 14px; }
   #askTxt { margin: 0; font-size: 18px; line-height: 1.45; }
@@ -331,6 +336,11 @@
       <p class="small" style="margin:8px 0 2px">Reconexión programada: mantén presionada una palabra para poner o quitar el símbolo &#8635;. Al llegar ahí, la app se desconecta y se vuelve a conectar sola. Ponlo en la primera palabra de lo que dice la otra persona, así la reconexión pasa mientras tú no hablas.</p>
       <div id="navList"></div>
     </div>
+  </div>
+  <div id="sheetBar" hidden>
+    <span>Revisión detenida</span>
+    <button id="sheetOpen">Abrir hoja</button>
+    <button id="sheetClose" aria-label="Cerrar">X</button>
   </div>
   <div id="ask" hidden>
     <div id="askBox">
@@ -841,6 +851,7 @@
     setStatus('Listo');
     $('ask').hidden = true;
     if (reviewing) { reviewing = false; cancelAnimationFrame(reviewRaf); }
+    $('sheetBar').hidden = true;
     buildText();
     const t = tx.timer;
     if (t && t.s && !t.e && Date.now() - t.s > MAX_TIMER) tx.timer = { s: 0, e: 0 };
@@ -1063,6 +1074,7 @@
     stopGlide();
     const pr = $('prompter');
     reviewing = true;
+    $('sheetBar').hidden = true;
     reviewPos = pr.scrollTop;
     reviewLast = performance.now();
     reviewVel = 0;
@@ -1098,7 +1110,7 @@
     cancelAnimationFrame(reviewRaf);
     userScrollUntil = Date.now() + 60000; // que no te regrese al renglón mientras revisas
     setStatus(stopped ? 'Revisión detenida' : 'Revisión terminada');
-    if (stopped) showMsg('Revisión detenida. Para abrir la hoja, toca el enlace del renglón "' + finTxt + '".');
+    if (stopped) { hideMsg(); $('sheetBar').hidden = false; } // barra para abrir la hoja cuando termines de revisar
   }
   // En Android, las ligas de Hojas/Docs/Presentaciones se abren directo en su app
   // (con un "intent"), no en la vista previa del navegador.
@@ -1133,6 +1145,12 @@
     jumpTo(0);
     scrollToCurrent(true);
   }
+  $('sheetOpen').addEventListener('click', () => {
+    $('sheetBar').hidden = true;
+    backToStart();
+    openLink(finUrl, false); // es un toque tuyo: abre directo en la app
+  });
+  $('sheetClose').addEventListener('click', () => { $('sheetBar').hidden = true; });
   function openSheet() {
     backToStart();
     openLink(finUrl, true);
@@ -1623,6 +1641,7 @@
     if (!tokens.length) return;
     if (nextReal(cursor) >= tokens.length) jumpTo(0);
     userScrollUntil = 0;
+    $('sheetBar').hidden = true;
     startTimer();
     hideMsg();
     usingLocal = prefLocal && localStatus === 'available';
@@ -1825,7 +1844,7 @@
   }
 
   $('btnNew').addEventListener('click', () => openEditor(null));
-  $('btnLib').addEventListener('click', () => { if (reviewing) { reviewing = false; cancelAnimationFrame(reviewRaf); } if (listening) stopListening(); saveLib(); view('lib'); renderLib(); });
+  $('btnLib').addEventListener('click', () => { $('sheetBar').hidden = true; if (reviewing) { reviewing = false; cancelAnimationFrame(reviewRaf); } if (listening) stopListening(); saveLib(); view('lib'); renderLib(); });
   $('btnMic').addEventListener('click', () => (listening ? stopListening() : startListening()));
   $('btnSmaller').addEventListener('click', () => { fontSize = Math.max(18, fontSize - 4); applyFont(); });
   $('btnBigger').addEventListener('click', () => { fontSize = Math.min(84, fontSize + 4); applyFont(); });
@@ -1898,7 +1917,7 @@
 
   // ---------- Enlaces directos ----------
   // https://.../apuntador/#santo-rosario abre ese texto sin pasar por la lista
-  const VERSION = '25';
+  const VERSION = '26';
   function urlOf(tx) { return location.origin + location.pathname + '#' + tx.id; }
   async function copyLink(tx) {
     const url = urlOf(tx);
