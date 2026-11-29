@@ -1242,7 +1242,40 @@
     if (!force && top === lastTop) return;
     if (!force && Date.now() < userScrollUntil) return; // estás moviendo tú la pantalla
     lastTop = top;
-    pr.scrollTo({ top: Math.max(0, top - pr.clientHeight * 0.3), behavior: force ? 'auto' : 'smooth' });
+    const y = Math.max(0, Math.min(top - pr.clientHeight * 0.3, pr.scrollHeight - pr.clientHeight));
+    if (force) { stopGlide(); pr.scrollTop = y; return; }
+    glideTo(y);
+  }
+  // Desplazamiento suave hecho a mano: la pantalla "persigue" el renglón poco a poco,
+  // sin arrancones. Si llega un renglón nuevo a medio camino, solo cambia el destino.
+  const GLIDE_TAU = 380; // ms: más alto = más lento y suave
+  let glideTarget = 0, glidePos = 0, glideRaf = 0, glideLast = 0, glideVel = 0;
+  function glideTo(y) {
+    glideTarget = y;
+    if (glideRaf) return;
+    glidePos = $('prompter').scrollTop;
+    glideVel = 0;
+    glideLast = performance.now();
+    glideRaf = requestAnimationFrame(glideStep);
+  }
+  function stopGlide() { if (glideRaf) cancelAnimationFrame(glideRaf); glideRaf = 0; }
+  function glideStep(now) {
+    const pr = $('prompter');
+    const dt = Math.min(50, now - glideLast);
+    glideLast = now;
+    if (Date.now() < userScrollUntil) { glideRaf = 0; return; } // la estás moviendo tú
+    // Resorte amortiguado: arranca despacito, acelera y frena suave al llegar
+    const w = 1 / GLIDE_TAU;
+    const diff = glideTarget - glidePos;
+    glideVel += (diff * w * w - 2 * w * glideVel) * dt;
+    glidePos += glideVel * dt;
+    if (Math.abs(diff) < 0.5 && Math.abs(glideVel) < 0.01) {
+      pr.scrollTop = glideTarget;
+      glideRaf = 0;
+      return;
+    }
+    pr.scrollTop = glidePos;
+    glideRaf = requestAnimationFrame(glideStep);
   }
 
   function jumpTo(i, opts) {
@@ -1728,7 +1761,7 @@
 
   // ---------- Enlaces directos ----------
   // https://.../apuntador/#santo-rosario abre ese texto sin pasar por la lista
-  const VERSION = '20';
+  const VERSION = '21';
   function urlOf(tx) { return location.origin + location.pathname + '#' + tx.id; }
   async function copyLink(tx) {
     const url = urlOf(tx);
