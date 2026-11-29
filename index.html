@@ -71,6 +71,8 @@
   @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
   #status { color: var(--muted); font-size: 14px; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
   #pct { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+  #clock { color: var(--ink); font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #clock.stop { color: var(--ok); }
   #btnInstall { padding: 6px 10px; font-size: 14px; }
 
   #bar { height: 3px; background: var(--line); }
@@ -175,6 +177,11 @@
   .w.done.miss, .w.done.diff { opacity: .8; }
   .w.skip.done { opacity: .3; }
   .w.link { text-decoration: underline; text-underline-offset: .15em; color: #5aa9ff; }
+  /* Reconexión programada: la app se reconecta sola al llegar aquí */
+  .w.rc::before { content: '\21BB'; font-size: .55em; color: #7cc8ff; margin-right: .15em; vertical-align: super; }
+  #ask { position: fixed; inset: 0; z-index: 7; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 20px; }
+  #askBox { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px; max-width: 420px; width: 100%; display: flex; flex-direction: column; gap: 14px; }
+  #askTxt { margin: 0; font-size: 18px; line-height: 1.45; }
   #ed a { color: #5aa9ff; }
 
   #heard {
@@ -216,7 +223,7 @@
 
   /* Vistas */
   body:not(.v-prompt) #prompter, body:not(.v-prompt) footer, body:not(.v-prompt) #heard,
-  body:not(.v-prompt) #bar, body:not(.v-prompt) #pct { display: none; }
+  body:not(.v-prompt) #bar, body:not(.v-prompt) #pct, body:not(.v-prompt) #clock { display: none; }
   body:not(.v-lib) #lib { display: none; }
   body:not(.v-edit) #editor { display: none; }
 </style>
@@ -225,6 +232,7 @@
   <header>
     <div class="brand"><span id="dot" class="dot"></span><span id="title">Apuntador</span></div>
     <div id="status"></div>
+    <span id="clock" hidden></span>
     <span id="pct">0%</span>
     <button id="btnInstall" hidden>Instalar</button>
   </header>
@@ -320,7 +328,14 @@
         <p class="small" style="margin:8px 0 6px">Toca un color para cambiarlo: <b>Yo</b> (lo lees tú), <b>Otra persona</b> (lo amarillo se la brinca y espera tu siguiente parte) o <b>No se lee</b> (texto informativo: se brinca siempre).</p>
         <div class="palette" id="otherChips"></div>
       </div>
+      <p class="small" style="margin:8px 0 2px">Reconexión programada: mantén presionada una palabra para poner o quitar el símbolo &#8635;. Al llegar ahí, la app se desconecta y se vuelve a conectar sola. Ponlo en la primera palabra de lo que dice la otra persona, así la reconexión pasa mientras tú no hablas.</p>
       <div id="navList"></div>
+    </div>
+  </div>
+  <div id="ask" hidden>
+    <div id="askBox">
+      <p id="askTxt"></p>
+      <div class="row"><button id="askNo">Ahora no</button><span class="grow"></span><button id="askYes" class="primary">Sí, marcar</button></div>
     </div>
   </div>
   <footer>
@@ -399,6 +414,16 @@
     }
     const h = x => Math.round(x).toString(16).padStart(2, '0');
     return '#' + h(r) + h(g) + h(b);
+  }
+
+  // Solo para mostrar: el azul fuerte (como el de Docs) se ve morado en fondo oscuro,
+  // así que se enseña azul claro. El color guardado no cambia, así siguen sirviendo
+  // las marcas de Yo / Otra persona / No se lee.
+  function showColor(c) {
+    if (!c) return '';
+    const rgb = toRGB(c);
+    if (rgb && rgb[2] > 200 && rgb[0] < 130 && rgb[1] < 130) return '#7cc8ff';
+    return c;
   }
 
   // ---------- Conversión texto <-> párrafos ----------
@@ -573,11 +598,11 @@
       const div = document.createElement('div');
       div.className = 'item';
       const total = parasText(tx.paras).split(/\s+/).filter(Boolean).length;
-      const prev = P(tx.paras[0] || []).r.slice(0, 3).map(r => `<i style="${r.c ? 'color:' + r.c : ''}">${esc(r.t)}</i>`).join('');
+      const prev = P(tx.paras[0] || []).r.slice(0, 3).map(r => `<i style="${r.c ? 'color:' + showColor(r.c) : ''}">${esc(r.t)}</i>`).join('');
       div.innerHTML = `
         <div class="info">
           <div class="t">${esc(titleOf(tx))}</div>
-          <div class="p">${total} palabras${tx.cursor ? ' · vas en ' + pctOf(tx) + '%' : ''} · ${prev}</div>
+          <div class="p">${total} palabras${tx.cursor ? ' · vas en ' + (tx.pct != null ? tx.pct : pctOf(tx)) + '%' : ''} · ${prev}</div>
         </div>
         <button data-link>Enlace</button>
         <button data-edit>Editar</button>`;
@@ -719,7 +744,7 @@
   // ---------- Respaldo ----------
   $('btnExport').addEventListener('click', async () => {
     // Se guardan los textos y también las marcas de colores de cada uno
-    const data = lib.map(t => ({ id: t.id, title: t.title, paras: t.paras, other: t.other || [], skip: t.skip || [] }));
+    const data = lib.map(t => ({ id: t.id, title: t.title, paras: t.paras, other: t.other || [], skip: t.skip || [], rc: t.rc || [] }));
     const json = JSON.stringify(data, null, 2);
     const fecha = new Date().toISOString().slice(0, 10);
     // 1) Menú de compartir del cel (ahí sale Drive). Chrome no deja compartir
@@ -762,6 +787,7 @@
         const dest = ya || lib[lib.length - 1];
         if (Array.isArray(t.other)) dest.other = t.other;
         if (Array.isArray(t.skip)) dest.skip = t.skip;
+        if (Array.isArray(t.rc)) dest.rc = t.rc;
         hiddenIds = hiddenIds.filter(h => h !== t.id);
         n++;
       }
@@ -813,7 +839,11 @@
     view('prompt');
     $('title').textContent = titleOf(tx);
     setStatus('Listo');
+    $('ask').hidden = true;
     buildText();
+    const t = tx.timer;
+    if (t && t.s && !t.e && Date.now() - t.s > MAX_TIMER) tx.timer = { s: 0, e: 0 };
+    runClock();
   }
 
   function buildText() {
@@ -826,7 +856,10 @@
     const skipSet = new Set(current.skip || []);
     textColors = new Set();
     const day = dayFilter === 'hoy' ? new Date().getDay() : dayFilter;
+    const rcSet = new Set(current.rc || []);
+    let pi = -1;
     for (const para0 of current.paras) {
+      pi++;
       const para = P(para0);
       // Color y liga por letra, para que una palabra tome los de su primera letra
       let txt = '';
@@ -846,6 +879,7 @@
       const re = /(\s*)(\d+[-\u2013)](?=\S)|\S+)/g;
       let m;
       let paren = 0;
+      let wi = 0;
       while ((m = re.exec(txt))) {
         const lead = m[1];
         const word = m[2];
@@ -857,9 +891,12 @@
         sp.textContent = word;
         const c = cols[at] || '';
         textColors.add(c);
-        if (c) sp.style.color = c;
+        if (c) sp.style.color = showColor(c);
         if (links[at]) { sp.classList.add('link'); sp.dataset.u = links[at]; }
         sp.dataset.i = tokens.length;
+        // Llave que no cambia con el día de los misterios: párrafo:palabra
+        const key = pi + ':' + wi++;
+        if (rcSet.has(key)) sp.classList.add('rc');
         const esOtro = otherSet.has(c);
         // Colores marcados como "No se lee": se muestran pero no se siguen
         const ignorar = skipSet.has(c);
@@ -869,12 +906,27 @@
         const enParen = paren > 0 || abre > 0;
         paren = Math.max(0, paren + abre - cierra);
         const nn = ignorar ? '' : norm(word);
-        tokens.push({ n: nn, el: sp, o: esOtro, p: paraStarts.length - 1, noCheck: enParen || /^\d+$/.test(nn) });
+        tokens.push({ n: nn, el: sp, o: esOtro, p: paraStarts.length - 1, k: key, u: links[at] || '', noCheck: enParen || /^\d+$/.test(nn) });
         p.appendChild(sp);
       }
       if (p.childNodes.length) pr.appendChild(p);
     }
-    totalReal = tokens.filter(t => t.n).length;
+    // Renglón final: el que tiene un enlace que empieza con "Marcar" (ej. "Marcar el Rosario").
+    // Ahí se para el cronómetro, ahí es el 100% y ahí se pregunta si marcar el evento.
+    finIdx = -1; finUrl = ''; finTxt = '';
+    for (const t of tokens) {
+      if (t.u && norm(t.el.textContent) === 'marcar') {
+        finIdx = paraStarts[t.p].i;
+        finUrl = t.u;
+        finTxt = tokens.filter(x => x.p === t.p && x.u === t.u).map(x => x.el.textContent).join(' ');
+        break;
+      }
+    }
+    totalReal = 0;
+    const tope = finIdx >= 0 ? finIdx : tokens.length;
+    for (let k = 0; k < tope; k++) if (tokens[k].n) totalReal++;
+    if (!totalReal) totalReal = tokens.filter(t => t.n).length;
+    rcIdx = tokens.map((t, k) => t.el.classList.contains('rc') ? k : -1).filter(k => k >= 0);
     heardMap = new Map();
     checkedUpTo = 0;
     // Si hay párrafos marcados como sección, el índice usa esos; si no, todos los párrafos
@@ -889,7 +941,10 @@
     painted = 0;
     curEl = null;
     lastTop = -1;
+    building = true;
     paintCursor(true);
+    building = false;
+    askedFin = reachedFin(); // si ya ibas pasado el final, no se vuelve a preguntar al abrir
   }
 
   // Palabra que te toca decir a ti (no vacía y no de otra persona)
@@ -912,12 +967,116 @@
 
     let said = 0;
     for (let i = 0; i < cursor && i < tokens.length; i++) if (tokens[i].n) said++;
-    const pct = totalReal ? Math.round(said / totalReal * 100) : 0;
+    // Hacia abajo: el 100% sale solo al llegar al renglón final, no unas palabras antes
+    const pct = totalReal ? Math.min(100, Math.floor(said / totalReal * 100)) : 0;
     $('barFill').style.width = pct + '%';
     $('pct').textContent = pct + '%';
-    if (current) { current.cursor = cursor; saveLibSoon(); }
+    if (current) { current.cursor = cursor; current.pct = pct; saveLibSoon(); }
     showSection();
     scrollToCurrent(force);
+    checkFinish();
+  }
+
+  // ---------- Renglón final, cronómetro y marcar el evento ----------
+  let finIdx = -1, finUrl = '', finTxt = '';
+  let askedFin = false;
+  let building = false;
+  let rcIdx = [];
+  function reachedFin() { return finIdx >= 0 && nextReal(cursor) >= finIdx; }
+  function hoy() { return new Date().toLocaleDateString('en-CA'); }
+  function checkFinish() {
+    if (building || !reachedFin()) return;
+    stopTimer();
+    if (askedFin) return;
+    askedFin = true;
+    if (current.markedOn === hoy()) return; // hoy ya se marcó
+    askMark();
+  }
+  function askMark() {
+    const t = current.timer;
+    const tiempo = t && t.s && t.e ? ` en ${fmtTime(t.e - t.s)}` : '';
+    $('askTxt').textContent = `Llegaste a "${finTxt}"${tiempo}. ¿Lo marco como hecho? Se borra el evento de hoy de tu calendario.`;
+    $('ask').hidden = false;
+  }
+  $('askNo').addEventListener('click', () => { $('ask').hidden = true; });
+  $('askYes').addEventListener('click', async () => {
+    $('ask').hidden = true;
+    const tx = current, url = finUrl;
+    showMsg('Marcando...');
+    try {
+      // Se llama al enlace por detrás, sin abrir el navegador. La respuesta no se puede
+      // leer (es de otro sitio), pero si llega, el script ya hizo su trabajo.
+      await fetch(url, { mode: 'no-cors', cache: 'no-store', credentials: 'omit' });
+      tx.markedOn = hoy();
+      saveLib();
+      showMsg('Listo: quedó marcado.');
+    } catch (e) {
+      showMsg('No se pudo marcar (¿sin internet?). Toca el renglón "' + finTxt + '" para intentar otra vez.');
+    }
+  });
+
+  // Cronómetro: arranca al darle Escuchar o al avanzar tocando; se para en el renglón
+  // final (o al terminar el texto). Pausar no lo detiene: mide cuánto tardaste en total.
+  const MAX_TIMER = 4 * 3600e3; // si quedó corriendo de otro día, se reinicia
+  let clockTick = null;
+  function fmtTime(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60;
+    const p = n => String(n).padStart(2, '0');
+    return h ? `${h}:${p(m)}:${p(x)}` : `${m}:${p(x)}`;
+  }
+  function startTimer() {
+    if (!current || reachedFin() || nextReal(cursor) >= tokens.length) return;
+    const t = current.timer;
+    const ahora = Date.now();
+    if (t && t.s && !t.e && ahora - t.s < MAX_TIMER) return; // ya está corriendo
+    current.timer = { s: ahora, e: 0 };
+    saveLibSoon();
+    runClock();
+  }
+  function stopTimer() {
+    const t = current && current.timer;
+    if (t && t.s && !t.e) { t.e = Date.now(); saveLibSoon(); runClock(); }
+  }
+  function resetTimer() {
+    if (!current) return;
+    current.timer = { s: 0, e: 0 };
+    runClock();
+  }
+  function runClock() {
+    clearInterval(clockTick);
+    const el = $('clock');
+    const t = current && current.timer;
+    if (!t || !t.s) { el.hidden = true; return; }
+    el.hidden = false;
+    el.classList.toggle('stop', !!t.e);
+    const draw = () => { el.textContent = fmtTime((t.e || Date.now()) - t.s); };
+    draw();
+    if (!t.e) clockTick = setInterval(draw, 1000);
+  }
+
+  // Reconexión programada: al pasar por una palabra marcada, se corta y se vuelve a
+  // prender la escucha a propósito, para que no se desconecte sola en un mal momento.
+  let lastPlanned = 0;
+  function plannedReconnect() {
+    if (!listening || !recActive || Date.now() - lastPlanned < 4000) return;
+    lastPlanned = Date.now();
+    lastActivity = Date.now();
+    setStatus('Reconexión programada...');
+    try { rec.abort(); } catch (e) {} // al terminar, onend la vuelve a prender sola
+  }
+  function toggleRc(i) {
+    const t = tokens[i];
+    if (!t || !current) return;
+    const set = new Set(current.rc || []);
+    const on = !set.has(t.k);
+    if (on) set.add(t.k); else set.delete(t.k);
+    current.rc = [...set];
+    saveLib();
+    t.el.classList.toggle('rc', on);
+    rcIdx = tokens.map((x, k) => x.el.classList.contains('rc') ? k : -1).filter(k => k >= 0);
+    paintLine();
+    showMsg(on ? 'Reconexión programada puesta aquí.' : 'Reconexión quitada.');
   }
   // Pinta todo el renglón (como se ve en pantalla) donde está la palabra que sigue
   let lineEls = [];
@@ -981,7 +1140,7 @@
     const add = (txt, i, cls) => {
       const b = document.createElement('button');
       b.className = 'navi ' + (cls || '');
-      const pct = totalReal ? Math.round(realBefore(i) / totalReal * 100) : 0;
+      const pct = totalReal ? Math.min(100, Math.round(realBefore(i) / totalReal * 100)) : 0;
       b.innerHTML = `<span class="nt">${esc(txt)}</span><span class="np">${pct}%</span>`;
       b.addEventListener('click', () => { closeNav(); jumpTo(i); scrollToCurrent(true); });
       list.appendChild(b);
@@ -1004,7 +1163,7 @@
       const otra = (current.other || []).includes(c);
       const salta = (current.skip || []).includes(c);
       b.className = 'chip' + (otra ? ' on' : salta ? ' off' : '');
-      b.innerHTML = `<i style="background:${c || '#f3f4f6'}"></i>${otra ? 'Otra persona' : salta ? 'No se lee' : 'Yo'}`;
+      b.innerHTML = `<i style="background:${showColor(c) || '#f3f4f6'}"></i>${otra ? 'Otra persona' : salta ? 'No se lee' : 'Yo'}`;
       b.addEventListener('click', () => {
         // Cada toque cambia: Yo -> Otra persona -> No se lee -> Yo
         const other = new Set(current.other || []);
@@ -1080,7 +1239,7 @@
     pr.scrollTo({ top: Math.max(0, top - pr.clientHeight * 0.3), behavior: force ? 'auto' : 'smooth' });
   }
 
-  function jumpTo(i) {
+  function jumpTo(i, opts) {
     const nuevo = Math.max(0, Math.min(i, tokens.length));
     if (nuevo < checkedUpTo) {
       for (let k = nuevo; k < tokens.length; k++) { tokens[k].el.classList.remove('miss', 'diff'); heardMap.delete(k); }
@@ -1091,11 +1250,16 @@
     sessionSkip = lastWordCount;
     lastTop = -1;
     userScrollUntil = 0;
+    // Regresar al inicio = empezar de nuevo: el cronómetro vuelve a cero
+    if (nextReal(nuevo) <= nextReal(0)) resetTimer();
+    if (!reachedFin()) askedFin = false;
+    if (opts && opts.start) startTimer();
     paintCursor();
   }
 
   function checkEnd() {
     if (tokens.length && nextReal(cursor) >= tokens.length) {
+      stopTimer();
       stopListening();
       setStatus('Terminaste');
       if (checkMode !== 'no') {
@@ -1233,7 +1397,10 @@
           if (spoken[i] === tokens[j].n) { el.classList.remove('diff'); el.removeAttribute('title'); }
         }
       }
-      if (p > cursor) { cursor = p; paintCursor(); checkEnd(); }
+      const antes = nextReal(cursor);
+      if (p > cursor) { startTimer(); cursor = p; paintCursor(); checkEnd(); }
+      const despues = nextReal(cursor);
+      if (despues > antes && rcIdx.some(m => m > antes && m <= despues)) plannedReconnect();
       // Revisar un ratito después de que dejas de hablar, para no marcar antes de tiempo
       clearTimeout(checkTimer);
       checkTimer = setTimeout(() => reviewReading(false), 1200);
@@ -1282,6 +1449,7 @@
     if (!SR) { showMsg('Este navegador no tiene reconocimiento de voz. Usa Chrome o Edge.'); return; }
     if (!tokens.length) return;
     if (nextReal(cursor) >= tokens.length) jumpTo(0);
+    startTimer();
     hideMsg();
     usingLocal = prefLocal && localStatus === 'available';
     const key = lang + '|' + usingLocal;
@@ -1487,11 +1655,32 @@
   $('btnMic').addEventListener('click', () => (listening ? stopListening() : startListening()));
   $('btnSmaller').addEventListener('click', () => { fontSize = Math.max(18, fontSize - 4); applyFont(); });
   $('btnBigger').addEventListener('click', () => { fontSize = Math.min(84, fontSize + 4); applyFont(); });
+  // Mantener presionada una palabra = poner o quitar reconexión programada
+  let lpTimer = null, lpFired = false, lpX = 0, lpY = 0;
+  $('prompter').addEventListener('pointerdown', e => {
+    const w = e.target.closest('.w');
+    lpFired = false;
+    clearTimeout(lpTimer);
+    if (!w) return;
+    lpX = e.clientX; lpY = e.clientY;
+    lpTimer = setTimeout(() => { lpFired = true; toggleRc(+w.dataset.i); }, 600);
+  });
+  $('prompter').addEventListener('pointermove', e => {
+    if (Math.abs(e.clientX - lpX) > 10 || Math.abs(e.clientY - lpY) > 10) clearTimeout(lpTimer);
+  });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) $('prompter').addEventListener(ev, () => clearTimeout(lpTimer));
+  $('prompter').addEventListener('contextmenu', e => { if (e.target.closest('.w')) e.preventDefault(); });
   $('prompter').addEventListener('click', e => {
     const w = e.target.closest('.w');
     if (!w) return;
-    if (w.dataset.u) { window.open(w.dataset.u, '_blank', 'noopener'); return; }
-    jumpTo(+w.dataset.i);
+    if (lpFired) { lpFired = false; return; } // fue presión larga, no un toque
+    if (w.dataset.u) {
+      // El enlace de marcar se hace por detrás (más rápido que abrir la página)
+      if (finUrl && w.dataset.u === finUrl) { askMark(); return; }
+      window.open(w.dataset.u, '_blank', 'noopener');
+      return;
+    }
+    jumpTo(+w.dataset.i, { start: true });
   });
 
   $('lang').value = lang;
@@ -1512,7 +1701,7 @@
     if (!document.body.classList.contains('v-prompt')) return;
     if (!$('nav').hidden) { if (e.key === 'Escape') closeNav(); return; }
     if (e.code === 'Space') { e.preventDefault(); listening ? stopListening() : startListening(); }
-    else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); jumpTo(nextReal(cursor) + 1); }
+    else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); jumpTo(nextReal(cursor) + 1, { start: true }); }
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); jumpTo(prevReal(nextReal(cursor))); }
   });
 
@@ -1533,7 +1722,7 @@
 
   // ---------- Enlaces directos ----------
   // https://.../apuntador/#santo-rosario abre ese texto sin pasar por la lista
-  const VERSION = '18';
+  const VERSION = '19';
   function urlOf(tx) { return location.origin + location.pathname + '#' + tx.id; }
   async function copyLink(tx) {
     const url = urlOf(tx);
