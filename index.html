@@ -1032,7 +1032,6 @@
   $('askYes').addEventListener('click', async () => {
     $('ask').hidden = true;
     if (askMode === 'revisar') { startReview(); return; }
-    if (askMode === 'abrir') { openLink(askUrl, false); return; }
     const tx = current, url = finUrl;
     const t = tx.timer;
     const dur = t && t.s && t.e ? ' Duró ' + fmtTime(t.e - t.s) + '.' : '';
@@ -1120,22 +1119,15 @@
     const ia = appUrl(u);
     if (ia) {
       location.href = ia;
-      if (auto) setTimeout(() => { if (document.visibilityState === 'visible') askOpen(u); }, 1500);
+      // Sin un toque reciente, Chrome pregunta "¿Quieres continuar a Hojas de cálculo?"
+      // (regla de seguridad del navegador, no se puede quitar desde la app). Ese es el único toque.
+      if (auto) showMsg('Toca "Continuar" arriba para abrir Hojas de cálculo.');
       return;
     }
     if (auto) { openSheetWeb(u); return; }
     window.open(u, '_blank', 'noopener');
   }
-  function askOpen(u) {
-    askMode = 'abrir';
-    askUrl = u;
-    $('askTxt').textContent = 'El cel no dejó abrir la hoja solita. Tócale aquí para abrirla en Hojas de cálculo.';
-    $('askYes').textContent = 'Abrir hoja';
-    $('ask').hidden = false;
-  }
-  let askUrl = '';
   function openSheet() {
-    showMsg('Abriendo la hoja de cálculo...');
     openLink(finUrl, true);
   }
   function openSheetWeb(u) {
@@ -1898,7 +1890,7 @@
 
   // ---------- Enlaces directos ----------
   // https://.../apuntador/#santo-rosario abre ese texto sin pasar por la lista
-  const VERSION = '23';
+  const VERSION = '24';
   function urlOf(tx) { return location.origin + location.pathname + '#' + tx.id; }
   async function copyLink(tx) {
     const url = urlOf(tx);
