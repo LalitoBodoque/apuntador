@@ -340,6 +340,7 @@
         <div class="palette" id="otherChips"></div>
       </div>
       <p class="small" style="margin:8px 0 2px">Mantén presionada una palabra para abrir su menú. <b>Reconexión</b> (&#8635;): al llegar ahí, la app se desconecta y se vuelve a conectar sola; ponlo en la primera palabra de lo que dice la otra persona, así pasa mientras tú no hablas. <b>Vibración</b> (&#8767;): el cel vibra poquito al pasar esa palabra; ponlo en el "Amén" de cada oración para saber que ya acabó.</p>
+      <div class="row"><button id="btnVbAuto" class="grow"></button></div>
       <div id="navList"></div>
     </div>
   </div>
@@ -1317,6 +1318,56 @@
       if (on) vibrar(); // para que sientas cómo se siente
     }
   }
+  // Vibración automática al final de cada oración: el "Amén" del Padre Nuestro,
+  // del Ave María y del Gloria. Se reconocen por lo que va justo antes del Amén:
+  // "...tentación, y líbranos del mal", "...pecadores, ahora y en la hora de nuestra muerte"
+  // y "...ahora y siempre, por los siglos de los siglos". Revisa todo el texto,
+  // también los misterios de otros días.
+  function amenOraciones(paras) {
+    const palabras = []; // { n, k }
+    paras.forEach((p0, pi) => {
+      // Mismo corte de palabras que buildText, para que la llave párrafo:palabra cuadre
+      const txt = paraText(p0);
+      const re = /(\s*)(\d+[-\u2013)](?=\S)|\S+)/g;
+      let m, wi = 0;
+      while ((m = re.exec(txt))) palabras.push({ n: norm(m[2]), k: pi + ':' + wi++ });
+    });
+    const reglas = [['mal', 'tentacion'], ['muerte', 'pecadores'], ['siglos', 'siempre']];
+    const out = [];
+    const reales = palabras.filter(x => x.n);
+    reales.forEach((x, i) => {
+      if (x.n !== 'amen' || i < 1) return;
+      const antes = reales.slice(Math.max(0, i - 9), i).map(y => y.n);
+      if (reglas.some(([fin, firma]) => antes[antes.length - 1] === fin && antes.includes(firma))) out.push(x.k);
+    });
+    return out;
+  }
+  function vbAutoLabel() {
+    const b = $('btnVbAuto');
+    if (!current) { b.hidden = true; return; }
+    const keys = amenOraciones(current.paras);
+    b.hidden = !keys.length;
+    const set = new Set(current.vb || []);
+    const todas = keys.length && keys.every(k => set.has(k));
+    b.textContent = todas
+      ? `Quitar vibración del final de las oraciones (${keys.length})`
+      : `Vibrar al final de cada oración: Padre Nuestro, Ave María y Gloria (${keys.length})`;
+  }
+  $('btnVbAuto').addEventListener('click', () => {
+    if (!current) return;
+    const keys = amenOraciones(current.paras);
+    const set = new Set(current.vb || []);
+    const todas = keys.every(k => set.has(k));
+    for (const k of keys) { if (todas) set.delete(k); else set.add(k); }
+    current.vb = [...set];
+    saveLib();
+    for (const t of tokens) t.el.classList.toggle('vb', set.has(t.k));
+    vbIdx = markIdx('vb');
+    paintLine();
+    vbAutoLabel();
+    showMsg(todas ? 'Se quitó la vibración del final de las oraciones.' : `Listo: vibra al final de ${keys.length} oraciones.`);
+    if (!todas) vibrar();
+  });
   // Vibración corta al pasar una palabra marcada
   const VIB_MS = 120;
   function vibrar() { try { if (navigator.vibrate) navigator.vibrate(VIB_MS); } catch (e) {} }
@@ -1462,6 +1513,7 @@
         '<option value="todos">Todos los días</option>';
       sel.value = String(dayFilter);
     }
+    vbAutoLabel();
     $('nav').hidden = false;
     if (hereEl) hereEl.scrollIntoView({ block: 'center' });
   }
@@ -2043,7 +2095,7 @@
 
   // ---------- Enlaces directos ----------
   // https://.../apuntador/#santo-rosario abre ese texto sin pasar por la lista
-  const VERSION = '29';
+  const VERSION = '30';
   function urlOf(tx) { return location.origin + location.pathname + '#' + tx.id; }
   async function copyLink(tx) {
     const url = urlOf(tx);
