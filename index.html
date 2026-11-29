@@ -840,6 +840,7 @@
     $('title').textContent = titleOf(tx);
     setStatus('Listo');
     $('ask').hidden = true;
+    if (reviewing) { reviewing = false; cancelAnimationFrame(reviewRaf); }
     buildText();
     const t = tx.timer;
     if (t && t.s && !t.e && Date.now() - t.s > MAX_TIMER) tx.timer = { s: 0, e: 0 };
@@ -913,12 +914,29 @@
     }
     // Renglón final: el que tiene un enlace que empieza con "Marcar" (ej. "Marcar el Rosario").
     // Ahí se para el cronómetro, ahí es el 100% y ahí se pregunta si marcar el evento.
-    finIdx = -1; finUrl = ''; finTxt = '';
+    finIdx = -1; finUrl = ''; finTxt = ''; finKind = '';
     for (const t of tokens) {
       if (t.u && norm(t.el.textContent) === 'marcar') {
         finIdx = paraStarts[t.p].i;
         finUrl = t.u;
+        finKind = 'marcar';
         finTxt = tokens.filter(x => x.p === t.p && x.u === t.u).map(x => x.el.textContent).join(' ');
+        break;
+      }
+    }
+    // Si no hay "Marcar", sirve un renglón que empieza con "Registro" y trae enlace
+    // (Santa Brígida): al llegar se ofrece revisar el texto y luego abrir el enlace.
+    if (finIdx < 0) {
+      for (let q = 0; q < paraStarts.length; q++) {
+        const ini = paraStarts[q].i;
+        const fin = q + 1 < paraStarts.length ? paraStarts[q + 1].i : tokens.length;
+        if (ini >= fin || norm(tokens[ini].el.textContent) !== 'registro') continue;
+        const lk = tokens.slice(ini, fin).find(x => x.u);
+        if (!lk) continue;
+        finIdx = ini;
+        finUrl = lk.u;
+        finKind = 'revisar';
+        finTxt = paraStarts[q].txt.replace(/^\W+/, '');
         break;
       }
     }
@@ -978,7 +996,8 @@
   }
 
   // ---------- Renglón final, cronómetro y marcar el evento ----------
-  let finIdx = -1, finUrl = '', finTxt = '';
+  let finIdx = -1, finUrl = '', finTxt = '', finKind = '';
+  let askMode = '';
   let askedFin = false;
   let building = false;
   let rcIdx = [];
@@ -989,18 +1008,30 @@
     stopTimer();
     if (askedFin) return;
     askedFin = true;
+    if (finKind === 'revisar') { askReview(); return; }
     if (current.markedOn === hoy()) return; // hoy ya se marcó
     askMark();
   }
+  function tiempoTxt() {
+    const t = current && current.timer;
+    return t && t.s && t.e ? ` en ${fmtTime(t.e - t.s)}` : '';
+  }
   function askMark() {
-    const t = current.timer;
-    const tiempo = t && t.s && t.e ? ` en ${fmtTime(t.e - t.s)}` : '';
-    $('askTxt').textContent = `Llegaste a "${finTxt}"${tiempo}. ¿Lo marco como hecho? Se borra el evento de hoy de tu calendario.`;
+    askMode = 'marcar';
+    $('askTxt').textContent = `Llegaste a "${finTxt}"${tiempoTxt()}. ¿Lo marco como hecho? Se borra el evento de hoy de tu calendario.`;
+    $('askYes').textContent = 'Sí, marcar';
+    $('ask').hidden = false;
+  }
+  function askReview() {
+    askMode = 'revisar';
+    $('askTxt').textContent = `Revisar texto. Llegaste a "${finTxt}"${tiempoTxt()}. Si le das Aceptar, la pantalla sube despacio hasta el principio para que veas si te brincaste algo (subrayado en rojo). Toca la pantalla para detenerla. Si llega al principio, se abre la hoja de cálculo.`;
+    $('askYes').textContent = 'Aceptar';
     $('ask').hidden = false;
   }
   $('askNo').addEventListener('click', () => { $('ask').hidden = true; });
   $('askYes').addEventListener('click', async () => {
     $('ask').hidden = true;
+    if (askMode === 'revisar') { startReview(); return; }
     const tx = current, url = finUrl;
     const t = tx.timer;
     const dur = t && t.s && t.e ? ' Duró ' + fmtTime(t.e - t.s) + '.' : '';
@@ -1020,6 +1051,72 @@
       showMsg('No se pudo marcar (¿sin internet?). Ve a "' + finTxt + '" con "Ir a" y tócalo para intentar otra vez.');
     }
   });
+
+  // ---------- Revisión: sube despacio hasta el principio ----------
+  // Va rápido donde todo está bien y frena donde hay algo subrayado en rojo o naranja
+  const REVIEW_FAST = 1000; // píxeles por segundo
+  const REVIEW_SLOW = 200;
+  let reviewing = false, reviewRaf = 0, reviewPos = 0, reviewLast = 0, reviewVel = 0, swallowClick = false;
+  let reviewMarks = [];
+  function startReview() {
+    if (listening) stopListening();
+    stopGlide();
+    const pr = $('prompter');
+    reviewing = true;
+    reviewPos = pr.scrollTop;
+    reviewLast = performance.now();
+    reviewVel = 0;
+    reviewMarks = tokens.filter(t => t.el.classList.contains('miss') || t.el.classList.contains('diff'))
+      .map(t => [t.el.offsetTop, t.el.offsetTop + t.el.offsetHeight]);
+    setStatus('Revisando... toca para detener');
+    showMsg('Revisando hacia arriba. Toca la pantalla para detener.');
+    reviewRaf = requestAnimationFrame(reviewStep);
+  }
+  function reviewStep(now) {
+    if (!reviewing) return;
+    const pr = $('prompter');
+    const dt = Math.min(50, now - reviewLast);
+    reviewLast = now;
+    // ¿Hay algo subrayado en la pantalla? Entonces despacio
+    const arriba = reviewPos, abajo = reviewPos + pr.clientHeight;
+    const hay = reviewMarks.some(([a, z]) => z > arriba && a < abajo);
+    const quiero = hay ? REVIEW_SLOW : REVIEW_FAST;
+    reviewVel += (quiero - reviewVel) * Math.min(1, dt / 250); // cambia de velocidad suave
+    reviewPos -= reviewVel * dt / 1000;
+    if (reviewPos <= 0) {
+      pr.scrollTop = 0;
+      endReview(false);
+      openSheet();
+      return;
+    }
+    pr.scrollTop = reviewPos;
+    reviewRaf = requestAnimationFrame(reviewStep);
+  }
+  function endReview(stopped) {
+    if (!reviewing) return;
+    reviewing = false;
+    cancelAnimationFrame(reviewRaf);
+    userScrollUntil = Date.now() + 60000; // que no te regrese al renglón mientras revisas
+    setStatus(stopped ? 'Revisión detenida' : 'Revisión terminada');
+    if (stopped) showMsg('Revisión detenida. Para abrir la hoja, toca el enlace del renglón "' + finTxt + '".');
+  }
+  function openSheet() {
+    showMsg('Abriendo la hoja de cálculo...');
+    let w = null;
+    try { w = window.open(finUrl, '_blank'); } catch (e) {}
+    if (w) { try { w.opener = null; } catch (e) {} }
+    else location.href = finUrl; // si el cel bloquea la ventana nueva, se abre aquí mismo
+  }
+  // Cualquier toque detiene la revisión (y ese toque no mueve lo amarillo)
+  function stopOnTouch(e) {
+    if (!reviewing) return;
+    e.stopPropagation();
+    swallowClick = true;
+    setTimeout(() => { swallowClick = false; }, 700);
+    endReview(true);
+  }
+  document.addEventListener('pointerdown', stopOnTouch, true);
+  document.addEventListener('wheel', stopOnTouch, { capture: true, passive: true });
 
   // Cronómetro: arranca al darle Escuchar o al avanzar tocando; se para en el renglón
   // final (o al terminar el texto). Pausar no lo detiene: mide cuánto tardaste en total.
@@ -1488,6 +1585,7 @@
     if (!SR) { showMsg('Este navegador no tiene reconocimiento de voz. Usa Chrome o Edge.'); return; }
     if (!tokens.length) return;
     if (nextReal(cursor) >= tokens.length) jumpTo(0);
+    userScrollUntil = 0;
     startTimer();
     hideMsg();
     usingLocal = prefLocal && localStatus === 'available';
@@ -1690,7 +1788,7 @@
   }
 
   $('btnNew').addEventListener('click', () => openEditor(null));
-  $('btnLib').addEventListener('click', () => { if (listening) stopListening(); saveLib(); view('lib'); renderLib(); });
+  $('btnLib').addEventListener('click', () => { if (reviewing) { reviewing = false; cancelAnimationFrame(reviewRaf); } if (listening) stopListening(); saveLib(); view('lib'); renderLib(); });
   $('btnMic').addEventListener('click', () => (listening ? stopListening() : startListening()));
   $('btnSmaller').addEventListener('click', () => { fontSize = Math.max(18, fontSize - 4); applyFont(); });
   $('btnBigger').addEventListener('click', () => { fontSize = Math.min(84, fontSize + 4); applyFont(); });
@@ -1713,6 +1811,7 @@
     const w = e.target.closest('.w');
     if (!w) return;
     if (lpFired) { lpFired = false; return; } // fue presión larga, no un toque
+    if (swallowClick) { swallowClick = false; return; } // ese toque fue para detener la revisión
     if (w.dataset.u) {
       // El enlace de marcar se hace por detrás (más rápido que abrir la página)
       if (finUrl && w.dataset.u === finUrl) { askMark(); return; }
@@ -1761,7 +1860,7 @@
 
   // ---------- Enlaces directos ----------
   // https://.../apuntador/#santo-rosario abre ese texto sin pasar por la lista
-  const VERSION = '21';
+  const VERSION = '22';
   function urlOf(tx) { return location.origin + location.pathname + '#' + tx.id; }
   async function copyLink(tx) {
     const url = urlOf(tx);
