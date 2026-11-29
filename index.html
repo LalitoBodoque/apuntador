@@ -1032,6 +1032,7 @@
   $('askYes').addEventListener('click', async () => {
     $('ask').hidden = true;
     if (askMode === 'revisar') { startReview(); return; }
+    if (askMode === 'abrir') { openLink(askUrl, false); return; }
     const tx = current, url = finUrl;
     const t = tx.timer;
     const dur = t && t.s && t.e ? ' Duró ' + fmtTime(t.e - t.s) + '.' : '';
@@ -1100,8 +1101,45 @@
     setStatus(stopped ? 'Revisión detenida' : 'Revisión terminada');
     if (stopped) showMsg('Revisión detenida. Para abrir la hoja, toca el enlace del renglón "' + finTxt + '".');
   }
+  // En Android, las ligas de Hojas/Docs/Presentaciones se abren directo en su app
+  // (con un "intent"), no en la vista previa del navegador.
+  const APPS = { spreadsheets: 'com.google.android.apps.docs.editors.sheets',
+    document: 'com.google.android.apps.docs.editors.docs', presentation: 'com.google.android.apps.docs.editors.slides' };
+  function appUrl(u) {
+    if (!/Android/i.test(navigator.userAgent)) return '';
+    try {
+      const x = new URL(u);
+      const m = x.hostname === 'docs.google.com' && x.pathname.match(/^\/(spreadsheets|document|presentation)\//);
+      if (!m) return '';
+      return 'intent://' + x.host + x.pathname + x.search + '#Intent;scheme=https;package=' + APPS[m[1]] + ';end';
+    } catch (e) { return ''; }
+  }
+  // Abre la liga: primero en su app; si el cel no la deja abrir sola (pasa cuando no la
+  // abriste con un toque), sale un botón para abrirla con un toque.
+  function openLink(u, auto) {
+    const ia = appUrl(u);
+    if (ia) {
+      location.href = ia;
+      if (auto) setTimeout(() => { if (document.visibilityState === 'visible') askOpen(u); }, 1500);
+      return;
+    }
+    if (auto) { openSheetWeb(u); return; }
+    window.open(u, '_blank', 'noopener');
+  }
+  function askOpen(u) {
+    askMode = 'abrir';
+    askUrl = u;
+    $('askTxt').textContent = 'El cel no dejó abrir la hoja solita. Tócale aquí para abrirla en Hojas de cálculo.';
+    $('askYes').textContent = 'Abrir hoja';
+    $('ask').hidden = false;
+  }
+  let askUrl = '';
   function openSheet() {
     showMsg('Abriendo la hoja de cálculo...');
+    openLink(finUrl, true);
+  }
+  function openSheetWeb(u) {
+    const finUrl = u;
     let w = null;
     try { w = window.open(finUrl, '_blank'); } catch (e) {}
     if (w) { try { w.opener = null; } catch (e) {} }
@@ -1814,8 +1852,8 @@
     if (swallowClick) { swallowClick = false; return; } // ese toque fue para detener la revisión
     if (w.dataset.u) {
       // El enlace de marcar se hace por detrás (más rápido que abrir la página)
-      if (finUrl && w.dataset.u === finUrl) { askMark(); return; }
-      window.open(w.dataset.u, '_blank', 'noopener');
+      if (finKind === 'marcar' && w.dataset.u === finUrl) { askMark(); return; }
+      openLink(w.dataset.u, false);
       return;
     }
     jumpTo(+w.dataset.i, { start: true });
@@ -1860,7 +1898,7 @@
 
   // ---------- Enlaces directos ----------
   // https://.../apuntador/#santo-rosario abre ese texto sin pasar por la lista
-  const VERSION = '22';
+  const VERSION = '23';
   function urlOf(tx) { return location.origin + location.pathname + '#' + tx.id; }
   async function copyLink(tx) {
     const url = urlOf(tx);
