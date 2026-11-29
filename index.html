@@ -1127,7 +1127,14 @@
     if (auto) { openSheetWeb(u); return; }
     window.open(u, '_blank', 'noopener');
   }
+  // Al abrir la hoja del renglón final, lo amarillo regresa al inicio para la próxima vez
+  function backToStart() {
+    if (listening) stopListening();
+    jumpTo(0);
+    scrollToCurrent(true);
+  }
   function openSheet() {
+    backToStart();
     openLink(finUrl, true);
   }
   function openSheetWeb(u) {
@@ -1845,6 +1852,7 @@
     if (w.dataset.u) {
       // El enlace de marcar se hace por detrás (más rápido que abrir la página)
       if (finKind === 'marcar' && w.dataset.u === finUrl) { askMark(); return; }
+      if (finKind === 'revisar' && w.dataset.u === finUrl) { backToStart(); openLink(w.dataset.u, false); return; }
       openLink(w.dataset.u, false);
       return;
     }
@@ -1890,7 +1898,7 @@
 
   // ---------- Enlaces directos ----------
   // https://.../apuntador/#santo-rosario abre ese texto sin pasar por la lista
-  const VERSION = '24';
+  const VERSION = '25';
   function urlOf(tx) { return location.origin + location.pathname + '#' + tx.id; }
   async function copyLink(tx) {
     const url = urlOf(tx);
