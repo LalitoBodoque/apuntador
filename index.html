@@ -179,6 +179,12 @@
   .w.link { text-decoration: underline; text-underline-offset: .15em; color: #5aa9ff; }
   /* Reconexión programada: la app se reconecta sola al llegar aquí */
   .w.rc::before { content: '\21BB'; font-size: .55em; color: #7cc8ff; margin-right: .15em; vertical-align: super; }
+  /* Vibración: el cel vibra poquito al pasar esta palabra (fin de una oración) */
+  .w.vb::after { content: '\223F'; font-size: .55em; color: #ffb86b; margin-left: .1em; vertical-align: super; }
+  #wmenu { position: fixed; inset: 0; z-index: 8; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 20px; }
+  #wmenuBox { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px; max-width: 420px; width: 100%; display: flex; flex-direction: column; gap: 12px; }
+  #wmenuTxt { margin: 0; font-size: 18px; line-height: 1.4; }
+  #wmenuBox button { width: 100%; padding: 14px; font-size: 17px; }
   #sheetBar { position: fixed; left: 12px; right: 12px; bottom: calc(90px + env(safe-area-inset-bottom)); z-index: 5;
     background: var(--panel); border: 1px solid var(--ok); border-radius: 14px; padding: 10px 12px;
     display: flex; gap: 10px; align-items: center; }
@@ -333,7 +339,7 @@
         <p class="small" style="margin:8px 0 6px">Toca un color para cambiarlo: <b>Yo</b> (lo lees tú), <b>Otra persona</b> (lo amarillo se la brinca y espera tu siguiente parte) o <b>No se lee</b> (texto informativo: se brinca siempre).</p>
         <div class="palette" id="otherChips"></div>
       </div>
-      <p class="small" style="margin:8px 0 2px">Reconexión programada: mantén presionada una palabra para poner o quitar el símbolo &#8635;. Al llegar ahí, la app se desconecta y se vuelve a conectar sola. Ponlo en la primera palabra de lo que dice la otra persona, así la reconexión pasa mientras tú no hablas.</p>
+      <p class="small" style="margin:8px 0 2px">Mantén presionada una palabra para abrir su menú. <b>Reconexión</b> (&#8635;): al llegar ahí, la app se desconecta y se vuelve a conectar sola; ponlo en la primera palabra de lo que dice la otra persona, así pasa mientras tú no hablas. <b>Vibración</b> (&#8767;): el cel vibra poquito al pasar esa palabra; ponlo en el "Amén" de cada oración para saber que ya acabó.</p>
       <div id="navList"></div>
     </div>
   </div>
@@ -346,6 +352,14 @@
     <div id="askBox">
       <p id="askTxt"></p>
       <div class="row"><button id="askNo">Ahora no</button><span class="grow"></span><button id="askYes" class="primary">Sí, marcar</button></div>
+    </div>
+  </div>
+  <div id="wmenu" hidden>
+    <div id="wmenuBox">
+      <p id="wmenuTxt"></p>
+      <button id="wmRc"></button>
+      <button id="wmVb"></button>
+      <button id="wmClose">Listo</button>
     </div>
   </div>
   <footer>
@@ -754,7 +768,7 @@
   // ---------- Respaldo ----------
   $('btnExport').addEventListener('click', async () => {
     // Se guardan los textos y también las marcas de colores de cada uno
-    const data = lib.map(t => ({ id: t.id, title: t.title, paras: t.paras, other: t.other || [], skip: t.skip || [], rc: t.rc || [] }));
+    const data = lib.map(t => ({ id: t.id, title: t.title, paras: t.paras, other: t.other || [], skip: t.skip || [], rc: t.rc || [], vb: t.vb || [] }));
     const json = JSON.stringify(data, null, 2);
     const fecha = new Date().toISOString().slice(0, 10);
     // 1) Menú de compartir del cel (ahí sale Drive). Chrome no deja compartir
@@ -798,6 +812,7 @@
         if (Array.isArray(t.other)) dest.other = t.other;
         if (Array.isArray(t.skip)) dest.skip = t.skip;
         if (Array.isArray(t.rc)) dest.rc = t.rc;
+        if (Array.isArray(t.vb)) dest.vb = t.vb;
         hiddenIds = hiddenIds.filter(h => h !== t.id);
         n++;
       }
@@ -869,6 +884,7 @@
     textColors = new Set();
     const day = dayFilter === 'hoy' ? new Date().getDay() : dayFilter;
     const rcSet = new Set(current.rc || []);
+    const vbSet = new Set(current.vb || []);
     let pi = -1;
     for (const para0 of current.paras) {
       pi++;
@@ -909,6 +925,7 @@
         // Llave que no cambia con el día de los misterios: párrafo:palabra
         const key = pi + ':' + wi++;
         if (rcSet.has(key)) sp.classList.add('rc');
+        if (vbSet.has(key)) sp.classList.add('vb');
         const esOtro = otherSet.has(c);
         // Colores marcados como "No se lee": se muestran pero no se siguen
         const ignorar = skipSet.has(c);
@@ -955,7 +972,9 @@
     const tope = finIdx >= 0 ? finIdx : tokens.length;
     for (let k = 0; k < tope; k++) if (tokens[k].n) totalReal++;
     if (!totalReal) totalReal = tokens.filter(t => t.n).length;
-    rcIdx = tokens.map((t, k) => t.el.classList.contains('rc') ? k : -1).filter(k => k >= 0);
+    rcIdx = markIdx('rc');
+    vbIdx = markIdx('vb');
+    gapOpen = false;
     heardMap = new Map();
     checkedUpTo = 0;
     // Si hay párrafos marcados como sección, el índice usa esos; si no, todos los párrafos
@@ -1012,6 +1031,9 @@
   let askedFin = false;
   let building = false;
   let rcIdx = [];
+  let vbIdx = [];
+  // Índices de las palabras que tienen una marca (rc = reconexión, vb = vibración)
+  function markIdx(cls) { return tokens.map((t, k) => t.el.classList.contains(cls) ? k : -1).filter(k => k >= 0); }
   function reachedFin() { return finIdx >= 0 && nextReal(cursor) >= finIdx; }
   function hoy() { return new Date().toLocaleDateString('en-CA'); }
   function checkFinish() {
@@ -1040,27 +1062,74 @@
     $('ask').hidden = false;
   }
   $('askNo').addEventListener('click', () => { $('ask').hidden = true; });
+  // Si marcar por detrás falla, el siguiente "Sí, marcar" abre el enlace en el navegador
+  let marcarFallo = false;
+  // Datos del enlace de marcar: dirección /exec y contraseña (t)
+  function partesMarcar(u) {
+    try { const x = new URL(u); return { base: x.origin + x.pathname, t: x.searchParams.get('t') || '' }; }
+    catch (e) { return { base: '', t: '' }; }
+  }
+  // Abre el enlace en el navegador (con tu sesión). Sin ok=1: así sale limpio el botón de confirmar.
+  function abrirMarcar(u) {
+    let url = u;
+    try { const x = new URL(u); x.searchParams.delete('ok'); x.searchParams.delete('ts'); url = x.toString(); } catch (e) {}
+    let w = null;
+    try { w = window.open(url, '_blank'); } catch (e) {}
+    if (w) { try { w.opener = null; } catch (e) {} }
+    return !!w;
+  }
   $('askYes').addEventListener('click', async () => {
     $('ask').hidden = true;
     if (askMode === 'revisar') { startReview(); return; }
     const tx = current, url = finUrl;
     const t = tx.timer;
     const dur = t && t.s && t.e ? ' Duró ' + fmtTime(t.e - t.s) + '.' : '';
+    const pm = partesMarcar(url);
+    // Plan B (falló la vez pasada o el enlace no es de Apps Script): abrir en el navegador.
+    // Se abre antes de todo lo demás, mientras el toque está fresco, para que el cel no lo bloquee.
+    const porNavegador = marcarFallo || !pm.t || !/script\.google\.com$/.test(new URL(url).hostname);
+    let abierto = false;
+    if (porNavegador) abierto = abrirMarcar(url);
     // Regresar al inicio para que quede listo para la siguiente vez
     if (listening) stopListening();
     jumpTo(0);
     scrollToCurrent(true);
+    if (porNavegador) {
+      if (abierto) {
+        marcarFallo = false;
+        tx.markedOn = hoy();
+        saveLib();
+        showMsg('Se abrió el enlace: toca "Sí, marcar hecho" y regresa aquí.' + dur);
+      } else {
+        showMsg('El cel no dejó abrir el enlace. Ve a "' + finTxt + '" con "Ir a" y tócalo para intentar otra vez.');
+      }
+      return;
+    }
+    // Por detrás: POST al Apps Script con la contraseña del enlace. Responde si quedó.
     showMsg('Marcando...');
+    let res = null, falla = '';
     try {
-      // Se llama al enlace por detrás, sin abrir el navegador. La respuesta no se puede
-      // leer (es de otro sitio), pero si llega, el script ya hizo su trabajo.
-      await fetch(url, { mode: 'no-cors', cache: 'no-store', credentials: 'omit' });
+      const r = await fetch(pm.base, {
+        method: 'POST',
+        // text/plain para que el navegador no pida permiso extra (Apps Script no lo contesta)
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ accion: 'rosario', t: pm.t }),
+        cache: 'no-store'
+      });
+      res = await r.json();
+    } catch (e) {
+      falla = navigator.onLine === false ? 'sin internet' : 'no contestó el script';
+    }
+    if (res && res.ok) {
       tx.markedOn = hoy();
       saveLib();
-      if (current === tx) showMsg('Listo: quedó marcado.' + dur + ' Ya está en el inicio para la próxima.');
-    } catch (e) {
-      showMsg('No se pudo marcar (¿sin internet?). Ve a "' + finTxt + '" con "Ir a" y tócalo para intentar otra vez.');
+      showMsg('Listo: ' + (res.msg || 'quedó marcado.') + dur + ' Ya está en el inicio para la próxima.');
+      return;
     }
+    if (res && res.error === 'clave') falla = 'falta actualizar AppEvaDi.gs en Apps Script';
+    else if (res && res.error) falla = res.error;
+    marcarFallo = true;
+    showMsg('No se pudo marcar (' + falla + '). Ve a "' + finTxt + '" con "Ir a" y tócalo: se abre en el navegador.');
   });
 
   // ---------- Revisión: sube despacio hasta el principio ----------
@@ -1216,26 +1285,71 @@
   // Reconexión programada: al pasar por una palabra marcada, se corta y se vuelve a
   // prender la escucha a propósito, para que no se desconecte sola en un mal momento.
   let lastPlanned = 0;
+  // Hueco de la reconexión: lo que dices mientras se reconecta no se oye.
+  // Mientras está abierto, la parte de la otra persona que sigue se puede brincar
+  // aunque falten unas palabras tuyas, y esas palabras no se marcan en rojo.
+  const GAP_MAX = 3;
+  let gapOpen = false, gapAt = 0;
   function plannedReconnect() {
     if (!listening || !recActive || Date.now() - lastPlanned < 4000) return;
     lastPlanned = Date.now();
     lastActivity = Date.now();
+    gapOpen = true;
+    gapAt = cursor;
     setStatus('Reconexión programada...');
     try { rec.abort(); } catch (e) {} // al terminar, onend la vuelve a prender sola
   }
-  function toggleRc(i) {
+  // Pone o quita una marca en una palabra. kind: 'rc' (reconexión) o 'vb' (vibración)
+  function toggleMark(i, kind) {
     const t = tokens[i];
     if (!t || !current) return;
-    const set = new Set(current.rc || []);
+    const set = new Set(current[kind] || []);
     const on = !set.has(t.k);
     if (on) set.add(t.k); else set.delete(t.k);
-    current.rc = [...set];
+    current[kind] = [...set];
     saveLib();
-    t.el.classList.toggle('rc', on);
-    rcIdx = tokens.map((x, k) => x.el.classList.contains('rc') ? k : -1).filter(k => k >= 0);
+    t.el.classList.toggle(kind, on);
+    if (kind === 'rc') rcIdx = markIdx('rc'); else vbIdx = markIdx('vb');
     paintLine();
-    showMsg(on ? 'Reconexión programada puesta aquí.' : 'Reconexión quitada.');
+    if (kind === 'rc') showMsg(on ? 'Reconexión programada puesta aquí.' : 'Reconexión quitada.');
+    else {
+      showMsg(on ? 'Vibración puesta aquí.' : 'Vibración quitada.');
+      if (on) vibrar(); // para que sientas cómo se siente
+    }
   }
+  // Vibración corta al pasar una palabra marcada
+  const VIB_MS = 120;
+  function vibrar() { try { if (navigator.vibrate) navigator.vibrate(VIB_MS); } catch (e) {} }
+
+  // Menú de la palabra (presión larga)
+  let wmIdx = -1, wmOpenedAt = 0;
+  function openWordMenu(i) {
+    const t = tokens[i];
+    if (!t) return;
+    wmIdx = i;
+    wmOpenedAt = Date.now();
+    $('wmenuTxt').textContent = 'Palabra: "' + t.el.textContent + '". Puedes poner una, la otra o las dos.';
+    wmLabels();
+    $('wmenu').hidden = false;
+  }
+  // Los botones dicen si la marca está puesta; el menú se queda abierto para poner las dos
+  function wmLabels() {
+    const t = tokens[wmIdx];
+    if (!t) return;
+    const has = c => t.el.classList.contains(c);
+    $('wmRc').textContent = (has('rc') ? 'Quitar' : 'Poner') + ' reconexión \u21BB';
+    $('wmVb').textContent = (has('vb') ? 'Quitar' : 'Poner') + ' vibración \u223F';
+    $('wmRc').classList.toggle('primary', has('rc'));
+    $('wmVb').classList.toggle('primary', has('vb'));
+  }
+  function closeWordMenu() { $('wmenu').hidden = true; wmIdx = -1; }
+  $('wmRc').addEventListener('click', () => { toggleMark(wmIdx, 'rc'); wmLabels(); });
+  $('wmVb').addEventListener('click', () => { toggleMark(wmIdx, 'vb'); wmLabels(); });
+  $('wmClose').addEventListener('click', closeWordMenu);
+  $('wmenu').addEventListener('click', e => {
+    // Tocar fuera del cuadro lo cierra (menos el toque con el que se soltó la presión larga)
+    if (e.target === $('wmenu') && Date.now() - wmOpenedAt > 500) closeWordMenu();
+  });
   // Pinta todo el renglón (como se ve en pantalla) donde está la palabra que sigue
   let lineEls = [];
   function paintLine() {
@@ -1433,8 +1547,9 @@
   function jumpTo(i, opts) {
     const nuevo = Math.max(0, Math.min(i, tokens.length));
     if (nuevo < checkedUpTo) {
-      for (let k = nuevo; k < tokens.length; k++) { tokens[k].el.classList.remove('miss', 'diff'); heardMap.delete(k); }
+      for (let k = nuevo; k < tokens.length; k++) { tokens[k].el.classList.remove('miss', 'diff'); tokens[k].gap = false; heardMap.delete(k); }
     }
+    gapOpen = false;
     checkedUpTo = nuevo; // lo que te brincas tocando o con "Ir a" no se marca
     cursor = nuevo;
     sessionStart = cursor;
@@ -1478,7 +1593,7 @@
     const cerrar = () => { if (run.length) runs.push(run); run = []; };
     for (let k = checkedUpTo; k < hasta; k++) {
       const t = tokens[k];
-      if (!t.n || t.o || t.noCheck) continue;
+      if (!t.n || t.o || t.noCheck || t.gap) continue;
       const h = heardMap.get(k);
       if (!h) { run.push(k); continue; }
       cerrar();
@@ -1577,7 +1692,15 @@
       const spoken = sessionSkip ? words.slice(sessionSkip) : words;
       const rawS = sessionSkip ? raws.slice(sessionSkip) : raws;
       const hits = [];
-      const p = align(tokens, spoken, sessionStart, hits);
+      const p = align(tokens, spoken, sessionStart, hits, gapOpen ? GAP_MAX : 0);
+      // Primer reconocimiento después de la reconexión: se cierra el hueco y lo que
+      // quedó sin oír en medio (lo que dijiste mientras se reconectaba) no va en rojo
+      if (gapOpen && hits.length) {
+        gapOpen = false;
+        const first = Math.min(...hits.map(h => h[0]));
+        let n = 0;
+        for (let k = gapAt; k < first && n < GAP_MAX; k++) if (isMine(tokens[k])) { tokens[k].gap = true; n++; }
+      }
       for (const [j, i] of hits) {
         heardMap.set(j, { n: spoken[i], raw: rawS[i] });
         // Si ya se había revisado y luego llega el resultado final, se corrige la marca:
@@ -1591,6 +1714,8 @@
       const antes = nextReal(cursor);
       if (p > cursor) { startTimer(); cursor = p; paintCursor(); checkEnd(); }
       const despues = nextReal(cursor);
+      // Vibración: la palabra marcada ya quedó atrás (la dijiste o se brincó por ser de ella)
+      if (despues > antes && vbIdx.some(m => m >= antes && m < despues)) vibrar();
       if (despues > antes && rcIdx.some(m => m > antes && m <= despues)) plannedReconnect();
       // Revisar un ratito después de que dejas de hablar, para no marcar antes de tiempo
       clearTimeout(checkTimer);
@@ -1761,6 +1886,7 @@
 
   function stopListening() {
     listening = false;
+    gapOpen = false;
     stopWatchdog();
     try { if (rec) rec.stop(); } catch (err) {}
     $('btnMic').textContent = 'Escuchar';
@@ -1848,7 +1974,7 @@
   $('btnMic').addEventListener('click', () => (listening ? stopListening() : startListening()));
   $('btnSmaller').addEventListener('click', () => { fontSize = Math.max(18, fontSize - 4); applyFont(); });
   $('btnBigger').addEventListener('click', () => { fontSize = Math.min(84, fontSize + 4); applyFont(); });
-  // Mantener presionada una palabra = poner o quitar reconexión programada
+  // Mantener presionada una palabra = menú para poner o quitar reconexión o vibración
   let lpTimer = null, lpFired = false, lpX = 0, lpY = 0;
   $('prompter').addEventListener('pointerdown', e => {
     const w = e.target.closest('.w');
@@ -1856,7 +1982,7 @@
     clearTimeout(lpTimer);
     if (!w) return;
     lpX = e.clientX; lpY = e.clientY;
-    lpTimer = setTimeout(() => { lpFired = true; toggleRc(+w.dataset.i); }, 600);
+    lpTimer = setTimeout(() => { lpFired = true; openWordMenu(+w.dataset.i); }, 600);
   });
   $('prompter').addEventListener('pointermove', e => {
     if (Math.abs(e.clientX - lpX) > 10 || Math.abs(e.clientY - lpY) > 10) clearTimeout(lpTimer);
@@ -1917,7 +2043,7 @@
 
   // ---------- Enlaces directos ----------
   // https://.../apuntador/#santo-rosario abre ese texto sin pasar por la lista
-  const VERSION = '26';
+  const VERSION = '29';
   function urlOf(tx) { return location.origin + location.pathname + '#' + tx.id; }
   async function copyLink(tx) {
     const url = urlOf(tx);
