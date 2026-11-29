@@ -299,7 +299,7 @@
         <button id="btnImport">Importar respaldo</button>
         <input type="file" id="fileImport" accept=".json,.txt,application/json,text/plain" hidden>
       </div>
-      <p class="small">Exportar abre el menú de compartir del cel: elige <b>Drive</b> para guardarlo ahí. El respaldo incluye tus textos con sus colores y lo que marcaste en "Ir a" (Otra persona / No se lee). El respaldo es un archivo <b>textos.json</b>. Si lo subes a tu repo junto a la app, esos textos aparecen solos en cualquier aparato.</p>
+      <p class="small">Exportar abre el menú de compartir del cel: elige <b>Drive</b> para guardarlo ahí. El respaldo incluye tus textos con sus colores, lo que marcaste en "Ir a" (Otra persona / No se lee), las marcas de reconexión y vibración, y estos ajustes. El respaldo es un archivo <b>textos.json</b>. Si lo subes a tu repo junto a la app, esos textos aparecen solos en cualquier aparato.</p>
       <p class="small" id="version"></p>
     </div>
   </section>
@@ -769,7 +769,9 @@
   // ---------- Respaldo ----------
   $('btnExport').addEventListener('click', async () => {
     // Se guardan los textos y también las marcas de colores de cada uno
-    const data = lib.map(t => ({ id: t.id, title: t.title, paras: t.paras, other: t.other || [], skip: t.skip || [], rc: t.rc || [], vb: t.vb || [] }));
+    const textos = lib.map(t => ({ id: t.id, title: t.title, paras: t.paras, other: t.other || [], skip: t.skip || [], rc: t.rc || [], vb: t.vb || [] }));
+    // También van los ajustes de la app (idioma, revisión, micrófono, voz sin internet, letra)
+    const data = { textos, ajustes: { lang, checkMode, boostOn, boostLvl, prefLocal, fs: fontSize } };
     const json = JSON.stringify(data, null, 2);
     const fecha = new Date().toISOString().slice(0, 10);
     // 1) Menú de compartir del cel (ahí sale Drive). Chrome no deja compartir
@@ -794,6 +796,28 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     showMsg('Respaldo descargado en tu carpeta de Descargas.');
   });
+  // Ajustes que vienen en el respaldo: solo se aplica lo que traiga y sea válido
+  function aplicarAjustes(a) {
+    if (!a || typeof a !== 'object') return false;
+    const opciones = sel => [...$(sel).options].map(o => o.value);
+    if (typeof a.lang === 'string' && opciones('lang').includes(a.lang)) {
+      lang = a.lang; store.set('lang', lang); rec = null;
+      localStatus = store.get('localStatus.' + lang, 'unknown');
+    }
+    if (typeof a.checkMode === 'string' && opciones('checkMode').includes(a.checkMode)) { checkMode = a.checkMode; store.set('checkMode', checkMode); }
+    if (typeof a.boostOn === 'boolean') { boostOn = a.boostOn; boostFailed = false; store.set('boostOn', boostOn); }
+    if (a.boostLvl != null && opciones('boostLvl').includes(String(a.boostLvl))) { boostLvl = +a.boostLvl; store.set('boostLvl', boostLvl); }
+    if (typeof a.prefLocal === 'boolean') { prefLocal = a.prefLocal; store.set('prefLocal', prefLocal); rec = null; }
+    if (typeof a.fs === 'number' && a.fs >= 18 && a.fs <= 84) { fontSize = a.fs; applyFont(); }
+    // Que la pantalla de Ajustes muestre lo nuevo
+    $('lang').value = lang;
+    $('checkMode').value = checkMode;
+    $('boostOn').checked = boostOn;
+    $('boostLvl').value = String(boostLvl);
+    $('prefLocal').checked = prefLocal;
+    showLocalSaved();
+    return true;
+  }
   $('btnImport').addEventListener('click', () => $('fileImport').click());
   $('fileImport').addEventListener('change', async e => {
     const f = e.target.files[0];
@@ -820,8 +844,10 @@
       store.set('hidden', hiddenIds);
       saveLib();
       renderLib();
-      showMsg(`Listo: ${n} texto(s) importados.`);
+      const conAjustes = aplicarAjustes(data && data.ajustes);
+      showMsg(`Listo: ${n} texto(s) importados` + (conAjustes ? ' y tus ajustes.' : '.'));
     } catch (err) {
+      console.error(err);
       showMsg('Ese archivo no es un respaldo válido.');
     }
     e.target.value = '';
@@ -2097,7 +2123,7 @@
 
   // ---------- Enlaces directos ----------
   // https://.../apuntador/#santo-rosario abre ese texto sin pasar por la lista
-  const VERSION = '31';
+  const VERSION = '32';
   function urlOf(tx) { return location.origin + location.pathname + '#' + tx.id; }
   async function copyLink(tx) {
     const url = urlOf(tx);
