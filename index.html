@@ -1002,6 +1002,12 @@
   $('askYes').addEventListener('click', async () => {
     $('ask').hidden = true;
     const tx = current, url = finUrl;
+    const t = tx.timer;
+    const dur = t && t.s && t.e ? ' Duró ' + fmtTime(t.e - t.s) + '.' : '';
+    // Regresar al inicio para que quede listo para la siguiente vez
+    if (listening) stopListening();
+    jumpTo(0);
+    scrollToCurrent(true);
     showMsg('Marcando...');
     try {
       // Se llama al enlace por detrás, sin abrir el navegador. La respuesta no se puede
@@ -1009,9 +1015,9 @@
       await fetch(url, { mode: 'no-cors', cache: 'no-store', credentials: 'omit' });
       tx.markedOn = hoy();
       saveLib();
-      showMsg('Listo: quedó marcado.');
+      if (current === tx) showMsg('Listo: quedó marcado.' + dur + ' Ya está en el inicio para la próxima.');
     } catch (e) {
-      showMsg('No se pudo marcar (¿sin internet?). Toca el renglón "' + finTxt + '" para intentar otra vez.');
+      showMsg('No se pudo marcar (¿sin internet?). Ve a "' + finTxt + '" con "Ir a" y tócalo para intentar otra vez.');
     }
   });
 
@@ -1722,7 +1728,7 @@
 
   // ---------- Enlaces directos ----------
   // https://.../apuntador/#santo-rosario abre ese texto sin pasar por la lista
-  const VERSION = '19';
+  const VERSION = '20';
   function urlOf(tx) { return location.origin + location.pathname + '#' + tx.id; }
   async function copyLink(tx) {
     const url = urlOf(tx);
