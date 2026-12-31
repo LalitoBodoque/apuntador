@@ -1221,6 +1221,21 @@
       return 'intent://' + x.host + x.pathname + x.search + '#Intent;scheme=https;package=' + APPS[m[1]] + ';end';
     } catch (e) { return ''; }
   }
+  // La hoja de registro de Santa Brígida tiene una pestaña por año (2026 a 2037).
+  // El número interno (gid) de cada pestaña es el año mismo: la de 2027 es gid=2027.
+  // La de 2026 es la única distinta y es la que trae el enlace guardado en el texto,
+  // así que de 2027 en adelante se cambia el gid por el del año en curso.
+  function urlDelAnio(u) {
+    const anio = Math.min(new Date().getFullYear(), 2037);
+    if (anio < 2027) return u;
+    try {
+      const x = new URL(u);
+      if (x.hostname !== 'docs.google.com' || !x.pathname.startsWith('/spreadsheets/')) return u;
+      x.searchParams.set('gid', anio);
+      x.hash = 'gid=' + anio;
+      return x.toString();
+    } catch (e) { return u; }
+  }
   // Abre la liga: primero en su app; si el cel no la deja abrir sola (pasa cuando no la
   // abriste con un toque), sale un botón para abrirla con un toque.
   function openLink(u, auto) {
@@ -1244,12 +1259,12 @@
   $('sheetOpen').addEventListener('click', () => {
     $('sheetBar').hidden = true;
     backToStart();
-    openLink(finUrl, false); // es un toque tuyo: abre directo en la app
+    openLink(urlDelAnio(finUrl), false); // es un toque tuyo: abre directo en la app
   });
   $('sheetClose').addEventListener('click', () => { $('sheetBar').hidden = true; });
   function openSheet() {
     backToStart();
-    openLink(finUrl, true);
+    openLink(urlDelAnio(finUrl), true);
   }
   function openSheetWeb(u) {
     const finUrl = u;
@@ -2077,7 +2092,7 @@
     if (w.dataset.u) {
       // El enlace de marcar se hace por detrás (más rápido que abrir la página)
       if (finKind === 'marcar' && w.dataset.u === finUrl) { askMark(); return; }
-      if (finKind === 'revisar' && w.dataset.u === finUrl) { backToStart(); openLink(w.dataset.u, false); return; }
+      if (finKind === 'revisar' && w.dataset.u === finUrl) { backToStart(); openLink(urlDelAnio(w.dataset.u), false); return; }
       openLink(w.dataset.u, false);
       return;
     }
@@ -2123,7 +2138,7 @@
 
   // ---------- Enlaces directos ----------
   // https://.../apuntador/#santo-rosario abre ese texto sin pasar por la lista
-  const VERSION = '32';
+  const VERSION = '33';
   function urlOf(tx) { return location.origin + location.pathname + '#' + tx.id; }
   async function copyLink(tx) {
     const url = urlOf(tx);
